@@ -27,9 +27,11 @@ Set-DhcpServerv4OptionValue -ScopeId 10.0.4.0 -Router $Gateway -DnsServer $DC -D
 Set-DhcpServerSetting -ConflictDetectionAttempts 1
 
 # Reservations: each existing device keeps its current IP, matched by MAC.
+# Windows matches -ClientId against the DHCP client identifier, not the hardware
+# address, so Ubuntu hosts need `dhcp-identifier: mac` first (ansible/dhcp-identifier.yml).
 # That also stops the server leasing these IPs to anything else.
 $reservations = @(
-  @{ IP = '10.0.4.10';  MAC = '78-20-51-0e-12-41'; Name = 'pve-root' }
+  @{ IP = '10.0.4.10';  MAC = '78-20-51-0e-12-41'; Name = 'pve' }
   @{ IP = '10.0.4.20';  MAC = 'bc-24-11-16-2a-0b'; Name = 'k8s-cp' }
   @{ IP = '10.0.4.21';  MAC = 'e4-e7-49-48-a8-d2'; Name = 'k8s-w1' }
   @{ IP = '10.0.4.22';  MAC = 'c4-65-16-a6-ec-9a'; Name = 'k8s-w2' }

@@ -1,0 +1,98 @@
+# Make every Ubuntu host identify itself to DHCP by MAC address, so DC01's
+# reservations (windows/configure-dhcp.ps1) match it. Safe to run before the
+# cutover: UniFi matches by hardware address and ignores the change.
+#
+# Why: Windows DHCP matches a reservation's -ClientId against the client
+# identifier the host sends (DHCP option 61). systemd-networkd on Ubuntu sends
+# a DUID derived from /etc/machine-id, not the MAC, so a MAC-keyed reservation
+# never matches and the host gets a random lease from the pool.
+# `dhcp-identifier: mac` makes it send 01:<mac> instead, which Windows matches.
+#
+#   cd ansible && ansible-playbook dhcp-identifier.yml          # change + verify
+#   cd ansible && ansible-playbook dhcp-identifier.yml --check  # dry run
+#
+# One host at a time, because `netplan apply` blips the network for a second.
+
+- name: DHCP client identifier = MAC
+  hosts: ubuntu
+  become: true
+  serial: 1
+  vars:
+    iface: "{{ ansible_default_ipv4.interface }}"
+    mac: "{{ ansible_default_ipv4.macaddress | lower }}"
+  tasks:
+    # Netplan merges every file in /etc/netplan, so the setting has to land on
+    # the same ethernets key cloud-init used (e.g. `ens18`, or `id0` with a
+    # match block), or netplan sees two definitions for one NIC.
+    - name: Read the merged netplan ethernets config
+      ansible.builtin.command: netplan get ethernets
+      register: netplan_eth
+      changed_when: false
+      check_mode: false
+
+    - name: Find the netplan key for the default interface
+      ansible.builtin.set_fact:
+        netplan_key: >-
+          {{ (netplan_eth.stdout | from_yaml | dict2items
+              | selectattr('value', 'mapping')
+              | selectattr('key', 'equalto', iface) | map(attribute='key') | list)
+             + (netplan_eth.stdout | from_yaml | dict2items
+              | selectattr('value.match.macaddress', 'defined')
+              | selectattr('value.match.macaddress', 'equalto', mac) | map(attribute='key') | list) }}
+
+    - name: Stop if the interface isn't in netplan exactly once
+      ansible.builtin.assert:
+        that: netplan_key | unique | length == 1
+        fail_msg: "Couldn't map {{ iface }} ({{ mac }}) to one netplan key: {{ netplan_eth.stdout }}"
+
+    - name: Check the current setting
+      ansible.builtin.command: "netplan get ethernets.{{ netplan_key | first }}.dhcp-identifier"
+      register: current_id
+      changed_when: false
+      check_mode: false
+
+    # Written to its own file so cloud-init's 50-cloud-init.yaml stays untouched.
+    - name: Set dhcp-identifier to mac
+      ansible.builtin.command: >-
+        netplan set --origin-hint 60-dhcp-identifier
+        ethernets.{{ netplan_key | first }}.dhcp-identifier=mac
+      when: current_id.stdout | trim != 'mac'
+
+    - name: Apply netplan (async, so the SSH blip doesn't fail the task)
+      ansible.builtin.shell: netplan apply
+      async: 45
+      poll: 0
+      when: current_id.stdout | trim != 'mac'
+
+    - name: Wait for the host to come back
+      ansible.builtin.wait_for_connection:
+        delay: 5
+        timeout: 60
+      when: current_id.stdout | trim != 'mac'
+
+    - name: Renew the lease so it's sent with the new identifier
+      ansible.builtin.command: "networkctl renew {{ iface }}"
+      when: current_id.stdout | trim != 'mac' and not ansible_check_mode
+
+    # The lease file records the client ID that was actually sent.
+    # Expect 01 + the MAC with no separators (01 = "Ethernet hardware type").
+    - name: Read the client ID from the systemd lease
+      ansible.builtin.shell: >-
+        grep '^CLIENTID=' /run/systemd/netif/leases/$(cat /sys/class/net/{{ iface }}/ifindex)
+      register: lease
+      changed_when: false
+      check_mode: false
+      retries: 5
+      delay: 3
+      until: lease.rc == 0
+
+    - name: Verify the client ID is the MAC
+      ansible.builtin.assert:
+        that: lease.stdout | trim | lower == 'clientid=01' ~ (mac | replace(':', ''))
+        fail_msg: "{{ inventory_hostname }} still sends {{ lease.stdout }}"
+      when: not ansible_check_mode
+
+    # Paste these into the $reservations list in windows/configure-dhcp.ps1.
+    - name: Reservation line for configure-dhcp.ps1
+      ansible.builtin.debug:
+        msg: "@{ IP = '{{ ansible_default_ipv4.address }}'; MAC = '{{ mac | replace(':', '-') }}'; Name = '{{ inventory_hostname }}' }"
