@@ -1,13 +1,13 @@
-# Turn on SSH on a Windows machine, signed in to as an admin with the Mac's key, landing in
-# PowerShell. The same base setup homecloud gives new Windows VMs; this is for the ones made
-# before it (dc01, ws01, ws02, fs01). Safe to run again.
+# The base setup homecloud gives new Windows VMs, for the ones made before it (dc01, ws01, ws02,
+# fs01): SSH as an admin with the Mac's key, landing in PowerShell; and no sound. Safe to run
+# again. (IPv6 is left on: Microsoft doesn't recommend turning it off on a domain controller.)
 #
 # Run in Terminal (Admin) / PowerShell as administrator on the machine. Easiest: on the Mac,
-#   pbcopy < windows/enable-ssh.ps1
+#   pbcopy < windows/base-setup.ps1
 # then paste into the admin PowerShell window (RDP passes the clipboard through).
-# Log: C:\Windows\Temp\enable-ssh.log
+# Log: C:\Windows\Temp\base-setup.log
 
-Start-Transcript C:\Windows\Temp\enable-ssh.log
+Start-Transcript C:\Windows\Temp\base-setup.log
 $ProgressPreference = 'SilentlyContinue'   # progress bars make downloads crawl
 
 # Server 2025 already has OpenSSH. Windows 11 gets Microsoft's MSI from GitHub (seconds),
@@ -42,5 +42,10 @@ if (-not (Get-NetFirewallRule -Name OpenSSH-Server-In-TCP -ErrorAction SilentlyC
 }
 Enable-NetFirewallRule -Name OpenSSH-Server-In-TCP
 
+# No sound, ever. The VMs have no sound card; this stops RDP playing Windows' sounds too.
+Stop-Service Audiosrv, AudioEndpointBuilder -Force
+Set-Service Audiosrv -StartupType Disabled
+Set-Service AudioEndpointBuilder -StartupType Disabled
+
 Stop-Transcript
-Write-Host "SSH is on. From the Mac: ssh $($env:COMPUTERNAME.ToLower())" -ForegroundColor Green
+Write-Host "Done: SSH on, sound off. From the Mac: ssh $($env:COMPUTERNAME.ToLower())" -ForegroundColor Green
