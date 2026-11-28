@@ -1,6 +1,6 @@
 # The base setup homecloud gives new Windows VMs, for the ones made before it (dc01, ws01, ws02,
-# fs01): SSH as an admin with the Mac's key, landing in PowerShell; and no sound. Safe to run
-# again. (IPv6 is left on: Microsoft doesn't recommend turning it off on a domain controller.)
+# fs01): ping allowed, IPv6 off, no sound, SSH as an admin with the Mac's key (landing in
+# PowerShell), and the VirtIO guest tools. Safe to run again.
 #
 # Run in Terminal (Admin) / PowerShell as administrator on the machine. Easiest: on the Mac,
 #   pbcopy < windows/base-setup.ps1
@@ -9,6 +9,18 @@
 
 Start-Transcript C:\Windows\Temp\base-setup.log
 $ProgressPreference = 'SilentlyContinue'   # progress bars make downloads crawl
+
+# Answer ping, from anywhere, on every profile. (The built-in rule only covers the Private and
+# Public profiles and the local subnet, so a domain-joined machine never answered the Mac.)
+if (-not (Get-NetFirewallRule -Name Ping-In -ErrorAction SilentlyContinue)) {
+  New-NetFirewallRule -Name Ping-In -DisplayName 'Ping (ICMPv4 echo)' -Direction Inbound -Protocol ICMPv4 `
+    -IcmpType 8 -Action Allow -Profile Any | Out-Null
+}
+
+# IPv4 only, except on a domain controller: Microsoft doesn't recommend turning IPv6 off there.
+if ((Get-CimInstance Win32_ComputerSystem).DomainRole -lt 4) {
+  Disable-NetAdapterBinding -Name * -ComponentID ms_tcpip6
+}
 
 # Server 2025 already has OpenSSH. Windows 11 gets Microsoft's MSI from GitHub (seconds),
 # pinned and checked by hash, instead of the optional feature (Windows Update, very slow).
@@ -40,12 +52,24 @@ if (-not (Get-NetFirewallRule -Name OpenSSH-Server-In-TCP -ErrorAction SilentlyC
   New-NetFirewallRule -Name OpenSSH-Server-In-TCP -DisplayName 'OpenSSH SSH Server (sshd)' `
     -Direction Inbound -Protocol TCP -LocalPort 22 -Action Allow | Out-Null
 }
-Enable-NetFirewallRule -Name OpenSSH-Server-In-TCP
+# Server 2025's own rule only covers the Private profile; domain-joined and fresh machines are on
+# Domain or Public.
+Set-NetFirewallRule -Name OpenSSH-Server-In-TCP -Enabled True -Profile Any
 
 # No sound, ever. The VMs have no sound card; this stops RDP playing Windows' sounds too.
 Stop-Service Audiosrv, AudioEndpointBuilder -Force
 Set-Service Audiosrv -StartupType Disabled
 Set-Service AudioEndpointBuilder -StartupType Disabled
 
+# The VirtIO guest tools (Balloon service for real memory numbers, QEMU guest agent for the IP),
+# if they're not in yet: needs the virtio-win ISO in a CD drive, and the guest agent turned on in
+# Proxmox (Options -> QEMU Guest Agent, then a full stop/start).
+if (-not (Get-Service QEMU-GA -ErrorAction SilentlyContinue)) {
+  $d = Get-PSDrive -PSProvider FileSystem | Where-Object { Test-Path ($_.Root + 'virtio-win-guest-tools.exe') } |
+    Select-Object -First 1
+  if ($d) { Start-Process -Wait ($d.Root + 'virtio-win-guest-tools.exe') -ArgumentList '/install','/passive','/norestart' }
+  else { Write-Warning 'No virtio-win disc in a CD drive; skipping the guest tools' }
+}
+
 Stop-Transcript
-Write-Host "Done: SSH on, sound off. From the Mac: ssh $($env:COMPUTERNAME.ToLower())" -ForegroundColor Green
+Write-Host "Done: ping on, IPv6 off (not on a DC), sound off, SSH on, guest tools in. From the Mac: ssh $($env:COMPUTERNAME.ToLower())" -ForegroundColor Green
