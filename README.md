@@ -4,6 +4,11 @@ A learning repo: run Active Directory, DNS and DHCP on Windows Server 2025 on
 the Proxmox node (`pve`, 10.0.4.10), and eventually let it hand out
 DHCP to the 10.0.4.0/24 network instead of UniFi.
 
+**This repo gives machines their jobs; it doesn't make them.** New VMs come from
+[homecloud](../homecloud) (Windows Server 2025 and Windows 11 Enterprise templates: Administrator
+password, RDP, ping and SSH ready). Everything after that lives here: promoting a domain
+controller, DNS, DHCP, joining the domain, file shares, users, GPOs.
+
 ## Network today
 
 | Thing | Who does it now | Target |
@@ -27,28 +32,18 @@ DHCP to the 10.0.4.0/24 network instead of UniFi.
 | VMID | Name | Role | Disk / RAM |
 |---|---|---|---|
 | 600 | dc01 | Windows Server 2025 Eval: AD DS, DNS, DHCP | 80 GB / 8 GB |
-| 601 | client01 | Windows 11 Enterprise Eval: domain-joined workstation (`proxmox/create-client.sh 1`) | 64 GB / 8 GB |
-| 602 | client02 | same, a second workstation (`proxmox/create-client.sh 2`) | 64 GB / 8 GB |
-| 610 | fs01 | Windows Server 2025 Eval: file server (`proxmox/create-fs01.sh`) | 60 GB OS + 100 GB data / 4 GB |
+| 601 | ws01 | Windows 11 Enterprise Eval: domain-joined workstation | 64 GB / 8 GB |
+| 602 | ws02 | same, a second workstation | 64 GB / 8 GB |
+| 610 | fs01 | Windows Server 2025 Eval: file server | 60 GB OS + 100 GB data / 8 GB |
 
-## How DC01 gets built (the 30-second version)
-
-`proxmox/create-dc01.sh` runs from my Mac and does three things over SSH:
-
-1. Takes `autounattend.xml`, an answer file that pre-answers every question
-   Windows Setup would normally ask (disk, edition, hostname, password), and
-   burns it onto a tiny ISO.
-2. Creates an empty VM on Proxmox with two virtual CDs inserted: the Windows
-   Server ISO and the answer-file ISO.
-3. Powers it on. Windows Setup finds the answer file and installs itself;
-   15 minutes later there's a Windows Server login screen.
-
-No clicking through an installer, and rebuilding is one command.
+These four were built before homecloud could make Windows VMs, by scripts in `proxmox/` (in git
+history, removed in favor of homecloud). To make a new one: homecloud → New VM → the Server 2025
+or Windows 11 template, then the steps below. A second data disk, like fs01's, gets added in
+the Proxmox UI (Hardware → Add → Hard Disk).
 
 ## Steps
 
-1. ✅ **Install Windows Server 2025** — done by `proxmox/create-dc01.sh`
-   (unattended, see above).
+1. ✅ **Install Windows Server 2025** — today: homecloud, Windows Server 2025 template.
 2. Give DC01 a static IP (10.0.4.200) and reserve it in UniFi.
 3. Install AD DS and promote DC01 to the first domain controller of a new
    forest, `ad.gavinf.com`. Steps 2 and 3 are `windows/configure-dc01.ps1`,
@@ -66,15 +61,10 @@ No clicking through an installer, and rebuilding is one command.
    record, so Caddy's `*.ui.gavinf.com` cert serves names like `pve.ui.gavinf.com`.
    Runbook and checklist: [`docs/ui-zone-https-gui.md`](docs/ui-zone-https-gui.md).
 
-Notes for each step go in `docs/`.
+Notes for each step go in `docs/`. To run PowerShell on DC01 from the Mac
+(`ssh dc01 ...`), see [`docs/dc01-ssh-gui.md`](docs/dc01-ssh-gui.md).
 
-## ISOs on the Proxmox host (`local:iso`)
+## Evaluation licenses
 
-- `WinServer2025-eval.iso`: Microsoft's 180-day evaluation,
-  <https://go.microsoft.com/fwlink/?linkid=2293312&clcid=0x409&culture=en-us&country=us>
-
-- `Win11-Enterprise-eval.iso`: Windows 11 Enterprise 90-day evaluation (ISO, 64-bit,
-  English US) from <https://www.microsoft.com/en-us/evalcenter/download-windows-11-enterprise>.
-  Home edition can't join a domain; Pro, Education or Enterprise can.
-
-The Server eval runs 180 days; `slmgr /rearm` extends it (up to 5 times).
+The ISOs and templates live in homecloud. Server eval runs 180 days; `slmgr /rearm` extends it
+(up to 5 times). The Windows 11 Enterprise eval runs 90 days.
