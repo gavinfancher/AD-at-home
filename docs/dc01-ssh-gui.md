@@ -7,6 +7,11 @@ Claude) can run PowerShell on DC01 with a key, no password:
 ssh dc01 Get-DhcpServerv4Scope
 ```
 
+**Quick way, any of dc01 / ws01 / ws02 / fs01:** on the Mac run
+`pbcopy < windows/enable-ssh.ps1`, then on the machine open **Terminal (Admin)** and paste. It does
+steps 1-4 below in one go (on Windows 11 it installs OpenSSH from Microsoft's MSI). The Mac side
+(step 5) is already in `~/.ssh/config` for all four. The steps below are the same thing by mouse.
+
 About 10 minutes. Steps 1-4 are on DC01 (Proxmox console or RDP), step 5 is
 on the Mac.
 
